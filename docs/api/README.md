@@ -985,6 +985,8 @@ build instructions.
 
 - [Minimap](Minimap.md)
   - [`C_Minimap.GetViewRadius()`](Minimap.md#c_minimapgetviewradius)
+  - [`C_Minimap.GetClosestGameObject(gameObjectIDs)`](Minimap.md#c_minimapgetclosestgameobjectgameobjectids)
+  - [`C_Minimap.GetVisibleGameObjects(gameObjectIDs)`](Minimap.md#c_minimapgetvisiblegameobjectsgameobjectids)
 
 - [Model](Model.md)
   - [`model:SetDisplayInfo(displayID)`](Model.md#modelsetdisplayinfodisplayid)
