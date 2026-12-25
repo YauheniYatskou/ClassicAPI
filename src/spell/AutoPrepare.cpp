@@ -490,10 +490,11 @@ __declspec(naked) void StartAttackPassedThunk() {
         mov edx, edi
         call PrepareAttack
         test al, al
-        jz abort
+        // Not `abort`: MSVC's inline assembler binds that name to the CRT function.
+        jz refused
         mov eax, [esi + 0xC8C]
         ret
-    abort:
+    refused:
         mov eax, g_startAttackReturn
         mov [esp], eax
         ret
