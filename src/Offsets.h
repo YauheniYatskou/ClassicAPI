@@ -3280,6 +3280,15 @@ enum Offsets {
     EVENT_PLAYER_REGEN_ENABLED = 0xBF,
     EVENT_UI_ERROR_MESSAGE = 0xE0,
     EVENT_SPELLS_CHANGED = 0x104,
+    // No-arg. SortSkillList (0x004D2ED0) signals it unconditionally at its end
+    // (0x004D2FF2), and every skill field change reaches it: OnSkillValueChanged
+    // and OnSkillTempBonusChanged rebuild the list through RebuildSkillList
+    // (0x004D2CB0). Stage/UnstageSkillUp signal it too.
+    EVENT_SKILL_LINES_CHANGED = 0x109,
+    // No-arg. Signalled by the standing-change handler at 0x004D5760 (after
+    // SetSlotStanding 0x004D6330, at 0x004D5984), SortReputationList and the
+    // initialize-factions / at-war packet handlers.
+    EVENT_UPDATE_FACTION = 0x174,
     EVENT_LOOT_OPENED = 0x10B,
     EVENT_LOOT_CLOSED = 0x10D,
     EVENT_PLAYER_ENTERING_WORLD = 0x110,
@@ -3536,6 +3545,54 @@ enum Offsets {
     // not a unit, else the base frame's (0x0076B320), which tests the
     // event's cursor (OFF_UI_MOUSE_EVENT_X / _Y) against OFF_FRAME_HIT_RECT.
     FUN_NAMEPLATE_HIT_TEST = 0x007CBA30,
+    // The plate range: the gate (FUN_NAMEPLATE_GATE, at 0x0060F7B8) gives a
+    // unit a plate only while its squared distance from the camera's unit is
+    // below this .data float, its only reader. Its only other reference is
+    // the static initializer 0x005FA130 (`fld [0x0080C448]; fmul
+    // [0x0080C448]; fstp`), so it starts as the square of the float at
+    // 0x0080C448: 20.0 in the stock 1.12.1 exe, 41.0 in Turtle's and Octo's
+    // (read from each image on disk). nampower's NP_NameplateDistance writes
+    // the same float (its offsets.hpp NameplateDistanceSq).
+    VAR_NAMEPLATE_RANGE_SQ = 0x00C4D988,
+    // LayoutNamePlates — `void __fastcall(CGWorldFrame *)`, plain RET
+    // (disassembled): seats every plate on the shown list, in list order,
+    // with FUN_NAMEPLATE_SEAT(SCREEN_RECTS_NAMEPLATES, plate +
+    // OFF_FRAME_LAYOUT_SUBOBJECT, world frame + OFF_FRAME_LAYOUT_SUBOBJECT,
+    // plate + OFF_NAMEPLATE_POINT, 0), then drains the layout queue
+    // (FUN_LAYOUT_QUEUE_DRAIN). Its only caller is the world render
+    // (0x00483647), which calls it while bit 0 of the world frame's +0x3F0 is
+    // set, right after emptying claim list 0 (0x00483640), and clears the bit
+    // after (0x0048364C). FUN_WORLDFRAME_SET_NAMEPLATE_UPDATE — `void
+    // __fastcall(CGWorldFrame *)`, `or [ecx+0x3F0],1; ret` — sets it; its
+    // callers are UpdateNamePlate's new plate (0x0060874B) and moved point
+    // (0x006087DD). DucielPerf times the 0x00483647 call site and chains
+    // through whatever it calls. benilla-re ui/smartrect "Per frame order".
+    FUN_NAMEPLATE_LAYOUT = 0x00608CE0,
+    FUN_WORLDFRAME_SET_NAMEPLATE_UPDATE = 0x004840C0,
+    // The plate's screen point, float x then y: where its TOP goes, in layout
+    // units from the world frame's BOTTOMLEFT. UpdateNamePlate (0x006086E0)
+    // stores GetNamePlateScreenPos's result here when it changed.
+    OFF_NAMEPLATE_POINT = 0x508,
+    // SeatNamePlate — `void __fastcall(int id, layout, rootLayout, const
+    // float point[2], int flag)`, RET 0xC (disassembled): takes the layout's
+    // width and height (VTBL_LAYOUT_GET_WIDTH / _HEIGHT), hangs the rect
+    // {top, left, bottom, right} = {y, x - w/2, y - h, x + w/2} from the
+    // point, normalizes it, moves it off the rects claimed in list `id`
+    // (0x00509720), clamps the centre x to [w/2, K1 - w/2] and the top to
+    // [h/2, K2 - h/2] (the upper bound wins; K1 / K2 =
+    // VAR_COORD_DDC_WIDTH_SCALE / _HEIGHT_SCALE), claims the rect at the
+    // clamped place, then clears the layout's points and sets TOP (CENTER for
+    // a nonzero flag) to the root's BOTTOMLEFT at (centre x, top).
+    FUN_NAMEPLATE_SEAT = 0x00509EC0,
+    // The screen-rect claim lists (benilla-re ui/smartrect "Claim lists"):
+    // FUN_SCREEN_RECT_NORMALIZE — `void __fastcall(float rect[4])`, plain RET:
+    // moves a {top, left, bottom, right} rect onto the screen keeping its
+    // size; FUN_SCREEN_RECT_CLAIM — `void __fastcall(int id, const float
+    // rect[4])`, plain RET: appends the rect to list `id`. List 0 holds the
+    // nameplates (the seat's own claims), list 1 the combat text.
+    FUN_SCREEN_RECT_NORMALIZE = 0x00509E20,
+    FUN_SCREEN_RECT_CLAIM = 0x00509660,
+    SCREEN_RECTS_NAMEPLATES = 0,
     // unit+0xE64 is the unit's chat bubble (0x608AC0 fills it, 0x608C00
     // releases it; benilla-re objectlayer/unitnames.md "Chat bubbles").
     OFF_UNIT_CHAT_BUBBLE = 0xE64,
@@ -8889,6 +8946,9 @@ enum Offsets {
     // general than walking the per-skill-line table for individual
     // armor proficiencies.
     VAR_PROFICIENCY_TABLE = 0x00C4D4A0,
+    // The packet that handler reads (RegisterPlayerHandlers 0x005E329D:
+    // `mov edx, 0x5E7B70; mov ecx, 0x127`). It signals no event.
+    SMSG_SET_PROFICIENCY = 0x127,
     // CGPlayer_C::CanUseItem — `__thiscall(player, ItemStats_C *record,
     // uint32_t *error) -> int`, `ret 8`. Nonzero when the player meets the
     // record's level, class/race masks, proficiency (VAR_PROFICIENCY_TABLE,
@@ -8900,6 +8960,14 @@ enum Offsets {
     // 4.3.4: CGPlayer_C::CanUseItem (Player_C.cpp). Verified by decompile
     // (benilla-re objectlayer/playercombat#using-an-item).
     FUN_PLAYER_CAN_USE_ITEM = 0x005EA930,
+    // The two player fields CanUseItem reads for its rank and medal tests, in
+    // `[player + OFF_CGPLAYER_INFO]` (disassembled: 0x005EAA7E `movzx ecx,
+    // byte [edx+0x102B]` against OFF_ITEMSTATS_REQUIRED_HONOR_RANK, 0x005EAAA0
+    // `test [eax+0x1034], 1 << (medal-1)`). UpdateField table: 0x102B is byte 3
+    // of PLAYER_FIELD_BYTES (index 0x40A), 0x1034 is PLAYER_FIELD_PVP_MEDALS
+    // (index 0x40D). Watchable as player fields (Player::ActiveWatchers).
+    OFF_CGPLAYER_HONOR_RANK = 0x102B,
+    OFF_CGPLAYER_PVP_MEDALS = 0x1034,
 
     // Spell.dbc `BaseLevel` — the level a spell becomes available
     // (trainer offers it, quest reward grants it, etc.). Distinct
@@ -14813,6 +14881,19 @@ enum Offsets {
     // references (xrefs in C:\WoW\Octo\WoW.exe; benilla ui/bindings).
     VAR_UI_RELOAD_REQUESTED = 0x00B4B3F4,
 
+    // The interface memory watchdog, the first block of that world frame
+    // update (CGGameUI::Update 0x00495590, 0x004955AB..0x0049565B): while in
+    // the world with the scriptMemory cvar's int (via its pointer 0x00882654,
+    // +0x28) above 0, Lua above the limit forces a full collection
+    // (0x00703BC0), then still above it fires MEMORY_EXHAUSTED (0x1B1) and
+    // arms a 15 s deadline (0x00B4E3E8), and past the deadline quits
+    // (0x00401560); back under, MEMORY_RECOVERED (0x1B2). Its first gate is
+    // this `JZ` on the world-entered byte (0x00B4B424) to the block's end,
+    // `0F 84 A3 00 00 00`; no jump lands in its six bytes. The deadline has no
+    // other reference, and the cvar pointer's only other readers are the glue
+    // GetScriptMemory (0x0046DA14) and SetScriptMemory (0x0046DAB0).
+    SITE_UI_UPDATE_MEMORY_WATCHDOG = 0x004955B2,
+
     // `__fastcall(int sendRelease, char earlyReturnOnGameObject,
     // char showError)` — engine's "close the current loot window"
     // inner. Behavior keyed off args:
@@ -15418,6 +15499,12 @@ enum Offsets {
     // Unit::DealMeleeDamage). Verified in the client Spell.dbc: all 14
     // Judgement of Light/Wisdom/Justice/Crusader debuff ranks carry it.
     SPELL_ATTR_EX3_ALWAYS_HIT = 0x00040000,
+    // AttributesEx3 bit 7 (tortoise-wow / vmangos
+    // SPELL_ATTR_EX3_DOT_STACKING_RULE, "a separate (de)buff stack for each
+    // caster"): Unit::AddSpellAuraHolder lets two casters' copies coexist on
+    // one target. 22 client records carry it: every Curse of Agony and Insect
+    // Swarm rank among them. Read by Aura::Source.
+    SPELL_ATTR_EX3_DOT_STACKING_RULE = 0x00000080,
     // AttributesEx channel bits (CHANNELED_1 0x4 | CHANNELED_2 0x40) and the
     // AttributesEx2 autorepeat flag (bit 5, Auto Shot / Shoot) — each shared
     // by more than one module, so kept here rather than redefined locally.
@@ -15583,6 +15670,21 @@ enum Offsets {
     // 126 such effects: Improved Scorch 11095 → Fire Vulnerability 22959,
     // Shadow Weaving 15257 → 15258, Frostbite 11071 → 12494.
     SPELL_AURA_ADD_TARGET_TRIGGER = 109,
+    // Periodic and dummy aura types (tortoise-wow SpellAuraDefines.h). The
+    // combat log's SMSG_PERIODICAURALOG reader switches on the periodic ones;
+    // Unit::AddSpellAuraHolder lets two casters' copies of a spell coexist
+    // when every aura it applies is one of the ten kinds Aura::Source lists.
+    SPELL_AURA_PERIODIC_DAMAGE = 3,
+    SPELL_AURA_DUMMY = 4,
+    SPELL_AURA_PERIODIC_HEAL = 8,
+    SPELL_AURA_OBS_MOD_HEALTH = 20,
+    SPELL_AURA_OBS_MOD_MANA = 21,
+    SPELL_AURA_PERIODIC_ENERGIZE = 24,
+    SPELL_AURA_PERIODIC_LEECH = 53,
+    SPELL_AURA_PERIODIC_MANA_LEECH = 64,
+    SPELL_AURA_CHANNEL_DEATH_ITEM = 86,
+    SPELL_AURA_PERIODIC_DAMAGE_PERCENT = 89,
+    SPELL_AURA_POWER_BURN_MANA = 162,
 
     // SMSG_SPELL_COOLDOWN (0x134) handler, registered by the spell-opcode
     // boot registrar FUN_006e7150 exactly like the failure/channel handlers

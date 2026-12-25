@@ -81,14 +81,8 @@ will work, and `realmList`, `realmName` and `scriptMemory` are read-only.
 
 ### Character cvars
 
-These cvars have a value for each character:
-
-- `damageMeterEnabled`
-- `damageMeterResetOnNewInstance`
-- `nameplateSelectedAlpha`
-- `stopAutoAttackOnTargetChange`
-
-The game saves them in
+Some cvars have a value for each character. The
+[CVar list](CVars.md#all-cvars) shows which cvars do. The game saves them in
 `WTF\Account\<account>\<realm>\<character>\config-cache.wtf`, not in
 `WTF\Config.wtf`. When you log in, each one gets the value from that file. If
 the file does not have the cvar, it gets its default.
@@ -144,24 +138,29 @@ code which checks it keeps working.
 Read or write one bit of a cvar, so a single cvar can hold many separate
 true/false settings. The index counts from 1.
 
+The value of such a cvar is a bit array, in the format that the game's own
+settings use. The first character is the version, `"\002"`. Each next
+character holds 6 bits. An empty array is `"\002"`. Use these two functions
+to read and write the bits, because `GetCVar` returns the encoded text.
+
 ```lua
-RegisterCVar("myAddonFlags", "0")
+RegisterCVar("myAddonFlags", "\002")
 
 C_CVar.SetCVarBitfield("myAddonFlags", 1, true)
-C_CVar.SetCVarBitfield("myAddonFlags", 5, true)
-GetCVar("myAddonFlags")                          -- "17", bits 1 and 5
-C_CVar.GetCVarBitfield("myAddonFlags", 5)        -- true
+C_CVar.SetCVarBitfield("myAddonFlags", 8, true)
+C_CVar.GetCVarBitfield("myAddonFlags", 8)        -- true
 C_CVar.GetCVarBitfield("myAddonFlags", 2)        -- false
 ```
 
-The index may be 1 to 64. `GetCVarBitfield` returns `nil` outside that range,
-or for a name that is not a cvar, so "no such bit" stays apart from "the bit
-is false".
+The index can be 1 to 1524. `GetCVarBitfield` returns `nil` outside that
+range, or for a name that is not a cvar, so "no such bit" stays apart from
+"the bit is false". A bit after the end of the value is `false`.
 
 `SetCVarBitfield` returns whether it worked. It returns `false` for an index
 outside the range, for a name that is not a cvar, and for a read-only cvar —
 the same cvars [`GetCVarInfo`](#c_cvargetcvarinfoname) reports `isReadOnly`
-for. A successful write saves the cvar the same way `SetCVar` does.
+for. A successful write saves the cvar the same way `SetCVar` does. When you
+clear a bit, the characters at the end that hold no set bit go away.
 
 Any cvar works, and a cvar you register yourself is the usual way to use
 these. Every bit is independent, so setting one leaves the rest alone.
@@ -239,26 +238,10 @@ vice versa).
 
 ## The interface memory limit
 
-The `scriptMemory` cvar caps how much memory the interface may use, counted
-in kilobytes. Its own value is 49152, which is 48 MB.
+The interface has no memory limit. When your add-ons use much memory, the
+client does not show the popup that asks you to disable add-ons, and it does
+not close. The only bound is the memory that the client can address. The
+events `MEMORY_EXHAUSTED` and `MEMORY_RECOVERED` never fire.
 
-| Stage | What happens |
-|---|---|
-| Interface memory goes over the limit | The client frees what it can. |
-| It is still over | A popup asks you to disable add-ons and restart. |
-| 15 seconds later | The client closes. |
-
-A value of 0 turns the check off. ClassicAPI sets 0 for you, so a large
-add-on set does not meet the popup, and it does that only while the cvar
-still holds its own value. If you picked a value yourself, your value
-stands.
-
-`SetCVar` cannot change this cvar while you are in the world, because the
-client makes it read-only there. To pick your own limit, close the game and
-add the line yourself in `WTF\Config.wtf`:
-
-```
-SET scriptMemory "65536"
-```
-
-That asks for a 64 MB limit, and any value above 0 turns the check back on.
+The `scriptMemory` cvar and the Script Memory box of the AddOns dialog still
+exist, but their value has no effect.
